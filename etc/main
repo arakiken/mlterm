@@ -292,6 +292,8 @@
 
 # regard_uri_as_word = false
 
+# resize_by_pixel = false
+
 # resize_mode = wrap
 
 # use_scrollbar = true

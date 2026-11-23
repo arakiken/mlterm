@@ -1,3 +1,6 @@
+* Support DECSET 1020, 1021 and 1023.
+* Add --rzpx / resize_by_pixel option.
+  (https://github.com/arakiken/mlterm/issues/178)
 * Disable DECRQCRA by default and add --decrqcra/allow_decrqcra option to enable it.
   (https://github.com/arakiken/mlterm/issues/186)
 

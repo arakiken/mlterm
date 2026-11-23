@@ -423,6 +423,9 @@
 # ダブルクリックで URI を選択
 # regard_uri_as_word = false
 
+# 画面のりサイズを文字単位ではなくピクセル単位で行う
+# resize_by_pixel = false
+
 # リサイズ時における、画面に表示されている文字の表示方法
 # resize_mode = wrap
 

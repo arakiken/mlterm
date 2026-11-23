@@ -65,6 +65,11 @@ int wcwidth(wchar_t c);
 #define CTL_SI 0x0f
 #define CTL_ESC 0x1b
 
+#define EMOJI1_BEG 0x1f000
+#define EMOJI1_END 0x1f6ff
+#define EMOJI2_BEG 0x1f900
+#define EMOJI2_END 0x1f9ff
+
 #define CURRENT_STR_P(vt_parser) \
   ((vt_parser)->r_buf.chars + (vt_parser)->r_buf.filled_len - (vt_parser)->r_buf.left)
 
@@ -103,7 +108,19 @@ int wcwidth(wchar_t c);
 #endif
 
 #if 0
+#define __DEBUG
+#endif
+
+#if 0
 #define SUPPORT_VTE_CJK_WIDTH
+#endif
+
+#if 0
+#define SUPPORT_DECSET_1022
+#endif
+
+#if 0
+#define SUPPORT_CHANGE_AREA_TABLE
 #endif
 
 #ifndef NO_IMAGE
@@ -194,15 +211,21 @@ typedef enum {
   DECMODE_1015,
   DECMODE_1016, /* Don't add an entry between 1005 and 1016 (see set_vtmode() idx - DECMODE_1005) */
   DECMODE_1010,
+  DECMODE_1020,
+  DECMODE_1021,
+#ifdef SUPPORT_DECSET_1022
+  DECMODE_1022,
+#endif
+  DECMODE_1023,
   DECMODE_1034,
   DECMODE_1036,
   DECMODE_1042,
+
+  /* vtmode_flags[1] */
   DECMODE_1047,
   DECMODE_1048,
   DECMODE_1049,
   DECMODE_2004,
-
-  /* vtmode_flags[1] */
   DECMODE_7727,
   DECMODE_8428,
   DECMODE_8452,
@@ -234,7 +257,11 @@ static u_int16_t vtmodes[] = {
   1000, 1002, /* Don't add an entry between 1000 and 1002 (see set_vtmode()) */
   1003, 1004,
   1005, 1006, 1015, 1016, /* Don't add an entry between 1005 and 1016 (see set_vtmode()) */
-  1010, 1034, 1036,
+  1010, 1020, 1021,
+#ifdef SUPPORT_DECSET_1022
+  1022,
+#endif
+  1023, 1034, 1036,
   1042, 1047, 1048, 1049, 2004, 7727, 8428, 8452, 8800, 8801,
 
   /* SM/RM */
@@ -343,18 +370,66 @@ static void str_replace(char *str, int c1, int c2) {
   }
 }
 
+static void add_area_to_table_intern(area_t *area_table, u_int *num, u_int min, u_int max) {
+  u_int count = 0;
+
+  while (1) {
+    if (count == *num) {
+      area_table[*num].min = min;
+      area_table[(*num)++].max = max;
+      break;
+    }
+
+    if (area_table[count].min <= min) {
+      if (area_table[count].max + 1 >= min) {
+        if (area_table[count].max < max) {
+          area_table[count].max = max;
+        }
+        break;
+      }
+    } else {
+      if (area_table[count].min <= max + 1) {
+        if (area_table[count].min > min) {
+          area_table[count].min = min;
+        }
+        if (area_table[count].max < max) {
+          area_table[count].max = max;
+        }
+      } else {
+        memmove(area_table + count + 1, area_table + count,
+                (*num - count) * sizeof(*area_table));
+        area_table[count].max = max;
+        area_table[count].min = min;
+        (*num)++;
+      }
+      break;
+    }
+
+    count++;
+  }
+}
+
+#if defined(__DEBUG)  || defined(BL_DEBUG)
+static void dump_area_table(area_t *area_table, u_int num) {
+  u_int count;
+
+  if (area_table == unicode_noconv_areas) {
+    bl_debug_printf("Unicode noconv area table\n");
+  } else /* if (area_table == full_width_areas) */ {
+    bl_debug_printf("Unicode full width area table\n");
+  }
+
+  for (count = 0; count < num; count++) {
+    bl_msg_printf(" area %d: %x-%x\n", count, area_table[count].min, area_table[count].max);
+  }
+}
+#endif
+
 static area_t *set_area_to_table(area_t *area_table, u_int *num, char *areas) {
   char *area;
 
 #ifdef __DEBUG
-  if (area_table == unicode_noconv_areas) {
-    bl_debug_printf("Unicode noconv area:");
-  } else if (area_table == full_width_areas) {
-    bl_debug_printf("Unicode full width area:");
-  } else {
-    bl_debug_printf("Unicode half width area:");
-  }
-  bl_msg_printf(" parsing %s\n", areas);
+  bl_msg_printf("Parse %s\n", areas);
 #endif
 
   if (areas == NULL || *areas == '\0') {
@@ -379,57 +454,90 @@ static area_t *set_area_to_table(area_t *area_table, u_int *num, char *areas) {
     u_int max;
 
     if (vt_parse_unicode_area(area, &min, &max)) {
-      u_int count = 0;
-
-      while (1) {
-        if (count == *num) {
-          area_table[*num].min = min;
-          area_table[(*num)++].max = max;
-          break;
-        }
-
-        if (area_table[count].min <= min) {
-          if (area_table[count].max + 1 >= min) {
-            if (area_table[count].max < max) {
-              area_table[count].max = max;
-            }
-            break;
-          }
-        } else {
-          if (area_table[count].min <= max + 1) {
-            if (area_table[count].min > min) {
-              area_table[count].min = min;
-            }
-            if (area_table[count].max < max) {
-              area_table[count].max = max;
-            }
-          } else {
-            memmove(area_table + count + 1, area_table + count,
-                    (*num - count) * sizeof(*area_table));
-            area_table[count].max = max;
-            area_table[count].min = min;
-            (*num)++;
-          }
-          break;
-        }
-
-        count++;
-      }
+      add_area_to_table_intern(area_table, num, min, max);
     }
   }
 
 #ifdef __DEBUG
-  {
-    u_int count;
-
-    for (count = 0; count < *num; count++) {
-      bl_debug_printf("AREA %x-%x\n", area_table[count].min, area_table[count].max);
-    }
-  }
+  dump_area_table(area_table, *num);
 #endif
 
   return area_table;
 }
+
+#if defined(SUPPORT_CHANGE_AREA_TABLE) || defined(BL_DEBUG)
+static area_t *add_area_to_table(area_t *area_table, u_int *num, u_int max, u_int min) {
+  void *p;
+
+  if (!(p = realloc(area_table, sizeof(*area_table) * (*num + 1)))) {
+    return area_table;
+  }
+
+  add_area_to_table_intern((area_table = p), num, max, min);
+
+  return area_table;
+}
+
+static area_t *del_area_from_table(area_t *area_table, u_int *num, u_int min, u_int max) {
+  u_int count = 0;
+
+  while (count < *num) {
+    if (area_table[count].min <= max && area_table[count].max >= min) {
+      if (area_table[count].max > max) {
+        if (area_table[count].min < min) {
+          /*
+           *  0123456
+           *   -----  <- del range
+           */
+          void *p;
+
+          if ((p = realloc(area_table, sizeof(*area_table) * (*num + 1))) == NULL) {
+            return area_table;
+          }
+
+          area_table = p;
+          memmove(area_table + count + 2, area_table + count + 1, (*num - count - 1) * sizeof(*area_table));
+          area_table[count + 1].max = area_table[count].max;
+          area_table[count + 1].min = max + 1;
+          area_table[count].max = min - 1;
+          (*num)++;
+          count++;
+        } else {
+          /*
+           *  0123456
+           * -------  <- del range
+           */
+          area_table[count].min = max + 1;
+        }
+      } else {
+        if (area_table[count].min >= min) {
+          /*
+           *  0123456
+           * --------- <- del range
+           */
+          if (--(*num) == 0) {
+            free(area_table);
+
+            return NULL;
+          }
+          memmove(area_table + count, area_table + count + 1, (*num - count) + sizeof(*area_table));
+          count--;
+        } else {
+          /*
+           *  0123456
+           *   ------
+           */
+          area_table[count].max = min - 1;
+        }
+      }
+    }
+
+    count++;
+  }
+
+  return area_table;
+}
+#endif
 
 static void response_area_table(vt_pty_t *pty, const u_char *key, area_t *area_table, u_int num,
                                 int to_menu) {
@@ -477,6 +585,20 @@ static inline int hit_area(area_t *areas, u_int num, u_int code) {
   return 0;
 }
 
+#if 0
+static inline int is_in_full_width_area(u_int beg, u_int end) {
+  u_int count;
+
+  for (count = 0; count < num_full_width_areas; count++) {
+    if (full_width_areas[count].min <= beg && end <= full_width_areas[count].max) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+#endif
+
 static inline int is_noconv_unicode(u_char *ch) {
   if (unicode_noconv_areas || ch[2] == 0x20) {
     u_int32_t code = ef_bytes_to_int(ch, 4);
@@ -498,13 +620,17 @@ static inline int is_noconv_unicode(u_char *ch) {
 }
 
 static inline ef_property_t modify_ucs_property(u_int32_t code, int col_size_of_width_a,
-                                                ef_property_t prop) {
+                                                int pua_half_width, ef_property_t prop) {
   if (prop & EF_AWIDTH) {
 #ifdef SUPPORT_VTE_CJK_WIDTH
     char *env;
 #endif
 
-    if (col_size_of_width_a == 2) {
+    if (pua_half_width &&
+        ((0xe000 <= code && code <= 0xf8ff) ||
+         (0xf0000 <= code && code <= 0x10fffd && code != 0xfffff))) {
+      /* ignore col_size_of_width_a */
+    } else if (col_size_of_width_a == 2) {
       prop |= EF_FULLWIDTH;
     }
 #ifdef SUPPORT_VTE_CJK_WIDTH
@@ -1110,10 +1236,16 @@ static void put_char(vt_parser_t *vt_parser, u_int32_t ch, ef_charset_t cs,
       }
 
       if (ch == 0xfe0f) {
+        /* VS16 */
+#ifdef SUPPORT_DECSET_1022
+        if (vt_parser->vs16_emoji_full_width /* get_vtmode(vt_parser, 1022) == 1 */) {
+          vt_char_set_fullwidth(prev_ch, 1);
+        }
+#endif
         (*vt_parser->xterm_listener->get_emoji_data)(vt_parser->xterm_listener->self,
                                                      prev_ch, NULL);
       } else {
-        /* 0xfe0e */
+        /* VS15 0xfe0e */
         vt_char_unset_picture(prev_ch);
       }
 
@@ -1157,6 +1289,7 @@ static void put_char(vt_parser_t *vt_parser, u_int32_t ch, ef_charset_t cs,
     if ((font = vt_drcs_get_font(vt_parser->drcs, cs, 0)) &&
         /* XXX The width of pua is always regarded as 1. (is_fullwidth is ignored) */
         vt_drcs_get_picture(font, &pic_id, &pic_pos, ch)) {
+      /* The width of pua is ambiguous, but DRCS-Sixel always treats pua as half width. */
       vt_char_copy(&vt_parser->w_buf.chars[vt_parser->w_buf.filled_len],
                    vt_screen_get_bce_ch(vt_parser->screen));
       /* Convert DRCS -> Unicode PUA in vt_str_parser::next_char() */
@@ -1179,7 +1312,7 @@ static void put_char(vt_parser_t *vt_parser, u_int32_t ch, ef_charset_t cs,
     return;
   }
 
-  if (0x1f000 <= ch && ch <= 0x1f9ff && (ch <= 0x1f6ff || 0x1f900 <= ch) &&
+  if (EMOJI1_BEG <= ch && ch <= EMOJI2_END && (ch <= EMOJI1_END || EMOJI2_BEG <= ch) &&
       HAS_XTERM_LISTENER(vt_parser, get_emoji_data)) {
     /*
      * Emoji pictures (mostly U+1F000-1F6FF) provided by
@@ -3914,8 +4047,12 @@ static int get_vtmode(vt_parser_t *vt_parser, int mode) {
   /* XXX These can be changed via OSC 5379 instead of DEC Private Mode Set. */
   if (mode == 8428) {
     return (vt_parser->col_size_of_width_a == 1) ? 1 : 2;
+  } else if (mode == 1021) {
+    return (vt_parser->col_size_of_width_a == 1) ? 2 : 1;
   } else if (mode == 117) {
     return vt_screen_is_using_bce(vt_parser->screen) ? 1 : 2;
+  } else if (mode == 1020) {
+    return vt_parser->encoding == VT_UTF8 ? 1 : 2;
   } else if (mode == VTMODE(33)) {
     return (vt_parser->cursor_style & CS_BLINK) ? 2 : 1;
   } else
@@ -4170,6 +4307,27 @@ static void set_vtmode(vt_parser_t *vt_parser, int mode, int flag) {
     /* scroll to bottom on key press (always enabled) */
     break;
 #endif
+
+  case DECMODE_1020:
+    /*
+     * XXX
+     * do nothing because there is no way to call ui_screen.c::change_char_encoding() from here.
+     */
+    break;
+
+  case DECMODE_1021:
+    vt_parser->col_size_of_width_a = (flag ? 2 : 1);
+    break;
+
+#ifdef SUPPORT_DECSET_1022
+  case DECMODE_1022:
+    vt_parser->vs16_emoji_full_width = flag;
+    break;
+#endif
+
+  case DECMODE_1023:
+    vt_parser->pua_half_width = flag;
+    break;
 
   case DECMODE_1034:
     if (get_vtmode(vt_parser, 1036) == 2 /* reset */) {
@@ -7909,7 +8067,8 @@ int vt_convert_to_internal_ch(vt_parser_t *vt_parser, ef_char_t *orig_ch) {
       ef_char_t non_ucs;
       u_int32_t code = ef_char_to_int(&ch);
 
-      ch.property = modify_ucs_property(code, vt_parser->col_size_of_width_a, ch.property);
+      ch.property = modify_ucs_property(code, vt_parser->col_size_of_width_a,
+                                        vt_parser->pua_half_width, ch.property);
 
       if (vt_parser->unicode_policy & NOT_USE_UNICODE_FONT) {
         /* convert ucs4 to appropriate charset */
@@ -8031,7 +8190,8 @@ int vt_convert_to_internal_ch(vt_parser_t *vt_parser, ef_char_t *orig_ch) {
         if (IS_FULLWIDTH_CS(orig_cs)) {
           ch.property |= EF_FULLWIDTH;
         }
-        ch.property = modify_ucs_property(code, vt_parser->col_size_of_width_a, ch.property);
+        ch.property = modify_ucs_property(code, vt_parser->col_size_of_width_a,
+                                          vt_parser->pua_half_width, ch.property);
       }
     } else if (IS_FULLWIDTH_CS(ch.cs)) {
       ch.property |= EF_FULLWIDTH;
@@ -8110,7 +8270,8 @@ int vt_convert_to_internal_ch(vt_parser_t *vt_parser, ef_char_t *orig_ch) {
         ch.size = 4;
         ch.cs = ISO10646_UCS4_1;
         /* Use modify_ucs_property() to make it possible to aplly full_width_areas setting. */
-        ch.property = modify_ucs_property(ucs, 0 /* not used */, 0 /* Use original property */);
+        ch.property = modify_ucs_property(ucs, 0 /* not used */, 0 /* not used */,
+                                          0 /* Use original property */);
       }
     }
   } else {
@@ -8973,6 +9134,62 @@ static void TEST_ignored_csi_list(void) {
   ignored_csi_list = orig_list;
 }
 
+#if 1
+static void assert_area_table(area_t *area_table, u_int num, int *vals) {
+  u_int count;
+
+  for (count = 0; count < num; count++) {
+    assert(area_table[count].min == vals[count * 2]);
+    assert(area_table[count].max == vals[count * 2 + 1]);
+  }
+}
+#else
+#define assert_area_table(area_table, num, vals) \
+  (num) == 0 ? bl_msg_printf("%p\n", area_table) : dump_area_table(area_table, num)
+#endif
+
+static void TEST_area_table(void) {
+  area_t *area_table = NULL;
+  u_int num;
+  char areas[] = "U+1010-10e0,U+1000-10f0,U+1110-11f0,U+1100-11e0";
+  int vals1[] = { 0x1000, 0x10f0, 0x1100, 0x11f0 };
+  int vals2[] = { 0x1000, 0x10f0, 0x1100, 0x11f2 };
+  int vals3[] = { 0x1000, 0x10f0, 0x1100, 0x11ff };
+  int vals4[] = { 0x1000, 0x10f0, 0x10ff, 0x11ff };
+  int vals5[] = { 0x1000, 0x10f0, 0x10fe, 0x11ff };
+  int vals6[] = { 0x900, 0x910, 0x1000, 0x10f0, 0x10fe, 0x11ff };
+  int vals7[] = { 0x900, 0x910, 0x1000, 0x10f0, 0x10fe, 0x10fe, 0x11f1, 0x11ff };
+  int vals8[] = { 0x900, 0x910 };
+
+  area_table = set_area_to_table(area_table, &num, "U+1000-U+1010");
+  area_table = set_area_to_table(area_table, &num, "");
+  assert(area_table == NULL);
+  assert(num == 0);
+
+  area_table = set_area_to_table(area_table, &num, areas);
+  assert_area_table(area_table, num, vals1);
+
+  area_table = add_area_to_table(area_table, &num, 0x11f0, 0x11f2);
+  assert_area_table(area_table, num, vals2);
+  area_table = add_area_to_table(area_table, &num, 0x11f3, 0x11ff);
+  assert_area_table(area_table, num, vals3);
+  area_table = add_area_to_table(area_table, &num, 0x10ff, 0x1100);
+  assert_area_table(area_table, num, vals4);
+  area_table = add_area_to_table(area_table, &num, 0x10fe, 0x10fe);
+  assert_area_table(area_table, num, vals5);
+  area_table = add_area_to_table(area_table, &num, 0x900, 0x910);
+  assert_area_table(area_table, num, vals6);
+
+  area_table = del_area_from_table(area_table, &num, 0x10ff, 0x11f0);
+  assert_area_table(area_table, num, vals7);
+
+  area_table = del_area_from_table(area_table, &num, 0x1000, 0x11ff);
+  assert_area_table(area_table, num, vals8);
+
+  area_table = del_area_from_table(area_table, &num, 0x900, 0x910);
+  assert_area_table(area_table, num, NULL);
+}
+
 void TEST_vt_parser(void) {
 #ifndef NO_IMAGE
   u_char a[] = "\x1b]8k @\x1f\x1bP;1";
@@ -8991,6 +9208,8 @@ void TEST_vt_parser(void) {
 #endif
 
   TEST_ignored_csi_list();
+
+  TEST_area_table();
 
   bl_msg_printf("PASS vt_parser test.\n");
 }

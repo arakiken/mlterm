@@ -1082,6 +1082,9 @@ comment -*- mode: text; tab-width:2; indent-tabs-mode:nil; coding:euc-jp -*-
         URI をダブルクリックすると、word_separators オプションに関わらず、当該
         URI を一単語として選択
 
+      o resize_by_pixel (true/*false*)
+        画面のりサイズを文字単位ではなくピクセル単位で行う
+
       o resize_mode (none/scroll/*wrap*)
         リサイズ時における、画面に表示されている文字の表示方法
 
