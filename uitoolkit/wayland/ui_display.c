@@ -72,24 +72,53 @@ static int create_tmpfile_cloexec(char *tmpname) {
 
 #ifdef __APPLE__
 /* MacOS does not support posix_fallocate */
+#include <errno.h>
+#include <sys/stat.h>
+#include <limits.h> /* OFF_MAX */
+
 static int posix_fallocate(int fd, off_t offset, off_t len) {
-  fstore_t fst;
+  int flags;
+  struct stat st;
 
-  fst.fst_flags = F_ALLOCATEALL;
-  fst.fst_posmode = F_PE_SETCONTRIG; /* continuous area */
-  fst.fst_offset = offset;
-  fst.fst_length = len;
-  fst.fst_bytesalloc = 0;
-
-  if (fcntl(fd, F_PREALLOCATE, &fst) == -1) {
-    fst.fst_posmode = F_PE_SETBUFMODE;
-    if (fcntl(fd, F_PREALLOCATE, &fst) == -1) {
-      return -1;
-    }
+  if (offset < 0 || len <= 0) {
+    return EINVAL;
   }
 
-  if (ftruncate(fd, offset + len) == -1) {
-    return -1;
+  if (offset > OFF_MAX - len) {
+    return EFBIG;
+  }
+
+  flags = fcntl(fd, F_GETFL);
+  if (flags == -1 || (flags & O_ACCMODE) == O_RDONLY) {
+    return EBADF;
+  }
+
+  if (fstat(fd, &st) == -1) {
+    return errno;
+  }
+  if (!S_ISREG(st.st_mode)) {
+    return ENODEV;
+  }
+
+  if (offset + len > st.st_size) {
+    fstore_t fst;
+
+    fst.fst_flags = F_ALLOCATECONTIG;
+    fst.fst_posmode = F_PEOFPOSMODE;
+    fst.fst_offset = 0;
+    fst.fst_length = offset + len - st.st_size;
+    fst.fst_bytesalloc = 0;
+
+    if (fcntl(fd, F_PREALLOCATE, &fst) == -1) {
+      fst.fst_flags = F_ALLOCATEALL;
+      if (fcntl(fd, F_PREALLOCATE, &fst) == -1) {
+        return errno;
+      }
+    }
+
+    if (ftruncate(fd, offset + len) == -1) {
+      return errno;
+    }
   }
 
   return 0;
