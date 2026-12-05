@@ -1,4 +1,4 @@
-#!/usr/pkg/bin/perl
+#!/usr/bin/perl
 
 my %props ;
 

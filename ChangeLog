@@ -1,3 +1,17 @@
+2026-12-05  Araki Ken <arakiken@user.sf.net>
+
+	* ef_ucs_property.table: Update to Unicode 18.0.0 (UnicodeData.txt and
+	  EastAsianWidth.txt)
+
+	* ui_font_ft.c: ui_search_next_cairo_font() returns -1 if font->ot_font
+	  is set.
+
+	* ui_copymode.h: Change the type of ui_copymode_t::cursor_row from
+	  int16_t to int to support over 32768 lines in backlog.
+
+	* ui_line.c: vt_line_ot_layout_convert_logical_char_index_to_visual()
+	  checks whether the return value is >= line->num_filled_chars.
+
 2026-11-29  Araki Ken <arakiken@user.sf.net>
 
 	* wayland/ui_display.c Fix compiling error in posix_fallocate().

@@ -458,7 +458,15 @@ static int vt_line_ot_layout_convert_logical_char_index_to_visual(vt_line_t *lin
     }
   }
 
-  return visual_char_index;
+  /* ucs-detect 2.3.13 causes segfault without this check. */
+#if 1
+  if (visual_char_index >= line->num_filled_chars) {
+    return vt_line_end_char_index(line);
+  } else
+#endif
+  {
+    return visual_char_index;
+  }
 }
 
 /* The caller should check vt_line_is_using_ot_layout() in advance. */

@@ -12,7 +12,7 @@ typedef struct ui_copymode {
   int8_t pattern_editing; /* 2: backward, 1: forward */
 
   int16_t cursor_char_index; /* visual */
-  int16_t cursor_row;        /* visual */
+  int cursor_row;            /* visual XXX can be overflow (vt_logs_t::num_rows is u_int) */
 
 } ui_copymode_t;
 

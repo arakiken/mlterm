@@ -1394,7 +1394,11 @@ u_int xft_calculate_char_width(ui_font_t *font, u_int32_t ch /* US-ASCII or Unic
 int ui_search_next_cairo_font(ui_font_t *font, int ch) {
   int count;
 
-  if (!font->compl_fonts) {
+  if (!font->compl_fonts
+#ifdef USE_OT_LAYOUT
+      || font->ot_font
+#endif
+      ) {
     return -1;
   }
 

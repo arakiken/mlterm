@@ -3,6 +3,8 @@
   (https://github.com/arakiken/mlterm/issues/178)
 * Disable DECRQCRA by default and add --decrqcra/allow_decrqcra option to enable it.
   (https://github.com/arakiken/mlterm/issues/186)
+* Update unicode property table (generated from UnicodeData.txt and
+  EastAsianWidth.txt) to version 18.0.0.
 * Bug fixes:
   https://github.com/arakiken/mlterm/issues/189
 

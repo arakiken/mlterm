@@ -405,6 +405,7 @@ jobs:
       with:
         usesh: true
         prepare: |
+          export LD_LIBRARY_PATH="/opt/csw/lib/amd64:/opt/csw/lib:${LD_LIBRARY_PATH:-}"
           pkgutil -U
           pkgutil -y -i gcc5core pkgconfig libfribidi_dev libfreetype_dev libsdl2_dev libssh2_dev libgtk2_dev vte
 
