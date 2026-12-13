@@ -53,7 +53,7 @@ Framebuffer 対応に関するメモ
   o キーボードに対応する /dev/input/event<num> が存在しない、又はアクセスする権
     限がない場合、ショートカットキーは使用できません。
     なお、キーボードに対応する /dev/input/event<num> は、
-    /sys/class/input/input<num>/name の文字列に "key" が含まれているかどうかで判
+    /sys/class/input/event<num>/device/name の文字列に "key" が含まれているかどうかで判
     定しています。
     KBD_INPUT_NUM 環境変数により、<num>の値を指定することもできます。
     (KBD_INPUT_NUM には、<num>,<num> のようにコンマで区切って複数の <num> を指定
@@ -67,7 +67,7 @@ Framebuffer 対応に関するメモ
   o マウスに対応する /dev/input/event<num> が存在しない、又はアクセスする権限が
     ない場合、マウスを使うことはできません。
     なお、マウスに対応する /dev/input/event<num> は、
-    /sys/class/input/input<num>/name の文字列に "mouse" が含まれているかどうかで
+    /sys/class/input/event<num>/device/name の文字列に "mouse" が含まれているかどうかで
     判定しています。
     MOUSE_INPUT_NUM 環境変数により、<num>の値を指定することもできます。
     (MOUSE_INPUT_NUM には、<num>,<num> のようにコンマで区切って複数の <num> を指

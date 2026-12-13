@@ -3,7 +3,6 @@
 #include <linux/kd.h>
 #include <linux/keyboard.h>
 #include <linux/vt.h> /* VT_GETSTATE */
-#include <stdbool.h>
 
 /*
  * <string.h> has already been included without _GNU_SOURCE,
@@ -28,10 +27,28 @@ char *strcasestr(const char *haystack, const char *needle);
 #define input_event_usec time.tv_usec
 #endif
 
+#define FINGER_NUM 3
+
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+#define FB_FULL_TRANS_THRESHOLD 80	/* Threshold for full (screen / width) transfer */
+#define clear_fb_rect(rect) memset(rect, 0, sizeof(*rect))
+
+typedef struct {
+  int is_valid;
+  int x;
+  int y;
+  u_int width;
+  u_int height;
+} fb_rect_t;
+#endif
+
 /* --- static variables --- */
 
+#ifdef ABS_MT_TRACKING_ID
+extern int click_interval; /* defined in fb/ui_window.c */
+#endif
 static int console_id = -1;
-static bool have_keymap = false;
+static int have_keymap;
 
 #ifdef KDGKBDIACRUC
 static struct kbdiacrsuc *diacrs_uc;
@@ -39,7 +56,39 @@ static struct kbdiacrsuc *diacrs_uc;
 static struct kbdiacrs *diacrs;
 #endif
 
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+static fb_rect_t fb_pending_dirty_rect;   /* Unapplied rect area for dirty rects */
+static u_int64_t fb_full_trans_threshold_area;
+static u_int fb_full_trans_threshold_width;
+#endif
+
+static int is_touchpanel;
+
 /* --- static functions --- */
+
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+static inline u_char *get_dumb_fb(int page, int x, int y) {
+  return _display.drm_dumb[page].fb + (y * _display.line_length) + (x * _display.bytes_per_pixel);
+}
+
+static inline void merge_fb_rect(fb_rect_t *rect, int x, int y, u_int width, u_int height) {
+  if (!rect->is_valid) {
+    rect->x = x;
+    rect->y = y;
+    rect->width = width;
+    rect->height = height;
+    rect->is_valid = 1;
+  } else {
+    const int cur_right  = rect->x + rect->width;
+    const int cur_bottom = rect->y + rect->height;
+    const int new_right  = x + width;
+    const int new_bottom = y + height;
+
+    rect->width = BL_MAX(cur_right, new_right) - (rect->x = BL_MIN(rect->x, x));
+    rect->height = BL_MAX(cur_bottom, new_bottom) - (rect->y = BL_MIN(rect->y, y));
+  }
+}
+#endif
 
 static int get_key_state(void) {
   int ret;
@@ -388,6 +437,27 @@ static void convert_input_num(int *input_num, u_int size, const char *str) {
   } while (--size > 0 && (str = p));
 }
 
+#ifdef INPUT_PROP_CNT
+#define TEST_BIT(bit, array) ((array)[(bit) / 8] & (1 << ((bit) % 8)))
+
+static void check_touchpanel(int fd) {
+  u_char prop[INPUT_PROP_CNT / 8 + 1];
+
+  memset(prop, 0, sizeof(prop));
+  if (ioctl(_mouse.fd, EVIOCGPROP(sizeof(prop)), prop) >= 0) {
+    int is_pointer = TEST_BIT(INPUT_PROP_POINTER, prop);
+    int is_direct = TEST_BIT(INPUT_PROP_DIRECT, prop);
+
+    is_touchpanel = (!is_pointer) && is_direct;
+#ifdef DEBUG
+    bl_debug_printf("mouse type: pointer %d / direct %d\n", is_pointer, is_direct);
+#endif
+  }
+}
+#else
+#define check_touchpanel(fd) (0)
+#endif
+
 #ifdef USE_KMSDRM
 #include <dirent.h>
 
@@ -442,7 +512,53 @@ static int waiting_for_flip;
 static void page_flip(void) {
   static int flip;
 
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+  static fb_rect_t dirty_rect[2];  /* dirty rect for dumb buffers */
+  fb_rect_t *target_rect;
+
+  if (!fb_pending_dirty_rect.is_valid) {
+    /* Ignore page flip */
+    _display.drm_damaged = 0;
+
+    return;
+  }
+
+  /* Apply pending_dirty_rect */
+  merge_fb_rect(&dirty_rect[0], fb_pending_dirty_rect.x, fb_pending_dirty_rect.y,
+                fb_pending_dirty_rect.width, fb_pending_dirty_rect.height);
+  merge_fb_rect(&dirty_rect[1], fb_pending_dirty_rect.x, fb_pending_dirty_rect.y,
+                fb_pending_dirty_rect.width, fb_pending_dirty_rect.height);
+  clear_fb_rect(&fb_pending_dirty_rect);
+
+  target_rect = &dirty_rect[flip];
+
+  /* Choose transfer method based on dirty ratio */
+  if (((uint64_t)target_rect->width * target_rect->height) >= fb_full_trans_threshold_area) {
+    /* Transfer full screen if area ratio exceeds threshold */
+    memcpy(_display.drm_dumb[flip].fb, _display.fb, _display.smem_len);
+  } else if (target_rect->width >= fb_full_trans_threshold_width) {
+    /* Transfer full width if rect width exceeds threshold */
+    memcpy(get_dumb_fb(flip, 0, target_rect->y),
+           get_fb(0, target_rect->y), target_rect->height * _display.line_length);
+  } else {
+    /* Otherwise, transfer dirty rect */
+    char *fb = get_fb(target_rect->x, target_rect->y);
+    char *dumb_fb = get_dumb_fb(flip, target_rect->x, target_rect->y);
+    size_t size = target_rect->width * _display.bytes_per_pixel;
+    int y;
+    for (y = 0; y < target_rect->height; y++) {
+      memcpy(dumb_fb, fb, size);
+      fb += _display.line_length;
+      dumb_fb += _display.line_length;
+    }
+  }
+
+  /* Clear transferred dirty rect */
+  clear_fb_rect(target_rect);
+#else
   memcpy(_display.drm_dumb[flip].fb, _display.fb, _display.smem_len);
+#endif
+
   drmModePageFlip(_display.fb_fd, _display.drm_resource->crtcs[0] /* crtc_id */,
                   _display.drm_dumb[flip].fb_id, DRM_MODE_PAGE_FLIP_EVENT, NULL);
   waiting_for_flip = 1;
@@ -590,6 +706,12 @@ static int open_kmsdrm(char *dev) {
   _display.bytes_per_pixel = 4;
 
   ui_event_source_add_fd(_display.fb_fd, process_drm_event);
+
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+  fb_full_trans_threshold_area = _display.width * _display.height * FB_FULL_TRANS_THRESHOLD;
+  fb_full_trans_threshold_width = _display.width * FB_FULL_TRANS_THRESHOLD;
+  merge_fb_rect(&fb_pending_dirty_rect, 0, 0, _display.width, _display.height);
+#endif
 
   return 1;
 
@@ -756,7 +878,7 @@ static int open_display(u_int depth) {
   /* Detect if there is kernel keymap translation on the terminal - running on the console */
   if (ioctl(STDIN_FILENO, KDGKBTYPE, &kbd_type) == 0 &&
       (kbd_type == KB_101 || kbd_type == KB_84)) {
-    have_keymap = true;
+    have_keymap = 1;
   } else {
     bl_msg_printf("No keymap");
   }
@@ -766,7 +888,7 @@ static int open_display(u_int depth) {
 
   if (kbd_num[0] == -1 || (_display.fd = open_event_device(kbd_num[0], NULL)) == -1) {
 #ifdef DEBUG
-    bl_debug_printf("KBD1: stdin\n");
+    bl_debug_printf("No keyboard found. Use stdin.\n");
 #endif
     _display.fd = STDIN_FILENO;
   } else {
@@ -800,11 +922,13 @@ static int open_display(u_int depth) {
   if ((mouse_num[0] == -1 || (_mouse.fd = open_event_device(mouse_num[0], NULL)) == -1) &&
       (_mouse.fd = open_event_device(0, "/dev/input/mice")) == -1 &&
       (_mouse.fd = open_event_device(0, "/dev/input/mouse0")) == -1) {
+    bl_msg_printf("No mouse found.\n");
     _mouse.fd = -1;
   } else {
 #ifdef DEBUG
     bl_debug_printf("MOUSE1: /dev/input/event%d\n", mouse_num[0]);
 #endif
+    check_touchpanel(_mouse.fd);
     bl_file_set_cloexec(_mouse.fd);
     _mouse.x = _display.width / 2;
     _mouse.y = _display.height / 2;
@@ -850,6 +974,336 @@ static int open_display(u_int depth) {
 
 }
 
+static void process_ev_key(struct input_event ev) {
+  XButtonEvent xev;
+  ui_window_t *win;
+
+  if (ev.code == BTN_LEFT) {
+    xev.button = Button1;
+    _mouse.button_state = Button1Mask;
+  } else if (ev.code == BTN_MIDDLE) {
+    xev.button = Button2;
+    _mouse.button_state = Button2Mask;
+  } else if (ev.code == BTN_RIGHT) {
+    xev.button = Button3;
+    _mouse.button_state = Button3Mask;
+  } else if (ev.code == (REL_WHEEL | 0x1000)) {
+    if (ev.value > 0) {
+      /* Up */
+      xev.button = Button4;
+      _mouse.button_state = Button4Mask;
+    } else if (ev.value < 0) {
+      /* Down */
+      xev.button = Button5;
+      _mouse.button_state = Button5Mask;
+    }
+    ev.value = 1;
+  } else if (ev.code == (REL_HWHEEL | 0x1000)) {
+    if (ev.value < 0) {
+      /* Left */
+      xev.button = Button6;
+      _mouse.button_state = Button6Mask;
+    } else if (ev.value > 0) {
+      /* Right */
+      xev.button = Button7;
+      _mouse.button_state = Button7Mask;
+    }
+    ev.value = 1;
+  } else {
+    /* Ignore BTN_TOUCH and BTN_FINGER */
+    return;
+  }
+
+  if (ev.value == 1) {
+    xev.type = ButtonPress;
+  } else if (ev.value == 0) {
+    xev.type = ButtonRelease;
+
+    /* Reset button_state in releasing button. */
+    _mouse.button_state = 0;
+  } else {
+    return;
+  }
+
+  xev.time = ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
+  if (rotate_display) {
+    if (rotate_display > 0) {
+      xev.x = _mouse.y;
+      xev.y = _display.width - _mouse.x - 1;
+    } else {
+      xev.x = _display.height - _mouse.y - 1;
+      xev.y = _mouse.x;
+    }
+  } else {
+    xev.x = _mouse.x;
+    xev.y = _mouse.y;
+  }
+  xev.state = _display.key_state;
+
+#ifdef __DEBUG
+  bl_debug_printf(BL_DEBUG_TAG " Button is %s x %d y %d btn %d time %d\n",
+                  xev.type == ButtonPress ? "pressed" : "released", xev.x, xev.y, xev.button,
+                  xev.time);
+#endif
+
+  if (!check_virtual_kbd(&xev)) {
+    win = get_window(xev.x, xev.y);
+    xev.x -= win->x;
+    xev.y -= win->y;
+
+    ui_window_receive_event(win, (XEvent*)&xev);
+  }
+}
+
+static void process_ev_rel(struct input_event ev) {
+  XMotionEvent xev;
+  ui_window_t *win;
+
+  if (ev.code == REL_X) {
+    restore_hidden_region();
+
+    _mouse.x += (int)ev.value;
+
+    if (_mouse.x < 0) {
+      _mouse.x = 0;
+    } else if (_display.width <= _mouse.x) {
+      _mouse.x = _display.width - 1;
+    }
+  } else if (ev.code == REL_Y) {
+    restore_hidden_region();
+
+    _mouse.y += (int)ev.value;
+
+    if (_mouse.y < 0) {
+      _mouse.y = 0;
+    } else if (_display.height <= _mouse.y) {
+      _mouse.y = _display.height - 1;
+    }
+  } else {
+    if (ev.code == REL_WHEEL || ev.code == REL_HWHEEL) {
+      ev.code |= 0x1000;
+      process_ev_key(ev);
+    }
+
+    return;
+  }
+
+  update_mouse_cursor_state();
+
+  xev.type = MotionNotify;
+  if (rotate_display) {
+    if (rotate_display > 0) {
+      xev.x = _mouse.y;
+      xev.y = _display.width - _mouse.x - 1;
+    } else {
+      xev.x = _display.height - _mouse.y - 1;
+      xev.y = _mouse.x;
+    }
+  } else {
+    xev.x = _mouse.x;
+    xev.y = _mouse.y;
+  }
+  xev.time = ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
+  xev.state = _mouse.button_state | _display.key_state;
+
+#ifdef __DEBUG
+  bl_debug_printf(BL_DEBUG_TAG " Button is moved %d x %d y %d btn %d time %d\n", xev.type,
+                  xev.x, xev.y, xev.state, xev.time);
+#endif
+
+  win = get_window(xev.x, xev.y);
+  xev.x -= win->x;
+  xev.y -= win->y;
+
+  ui_window_receive_event(win, (XEvent*)&xev);
+
+  save_hidden_region();
+  draw_mouse_cursor();
+#ifdef USE_KMSDRM
+  ui_display_flush();
+#endif
+}
+
+#ifdef EVIOCGABS
+static void process_ev_abs(int fd, struct input_event ev) {
+  static int max_abs_x;
+  static int max_abs_y;
+  static int abs_x_init[FINGER_NUM];
+  static int abs_y_init[FINGER_NUM];
+  static int slot; /* 0, 1, 2 */
+#ifdef ABS_MT_TRACKING_ID
+  static int mttrackingid[FINGER_NUM];
+#endif
+
+  if (max_abs_x == 0 /* || max_abs_y == 0 */) {
+    struct input_absinfo info;
+
+    ioctl(fd, EVIOCGABS(ABS_X), &info);
+    max_abs_x = info.maximum;
+
+    ioctl(fd, EVIOCGABS(ABS_Y), &info);
+    max_abs_y = info.maximum;
+  }
+
+#ifdef ABS_MT_TRACKING_ID
+  if (ev.code == ABS_MT_SLOT) {
+    if (ev.value < FINGER_NUM) {
+      slot = ev.value;
+    }
+  } else if (ev.code == ABS_MT_TRACKING_ID) {
+    static struct timeval prev_touch_time;
+    static int tapping_slot = -1;
+    int existing_slot = 0;
+    int button_event = 0;
+
+    if (ev.value >= 0) {
+      int count;
+      u_int diff;
+
+      for (count = 0; count < BL_ARRAY_SIZE(mttrackingid); count++) {
+        if (mttrackingid[count] == ev.value) {
+          slot = count;
+          existing_slot = 1;
+          break;
+        }
+      }
+
+      diff = (ev.input_event_sec - prev_touch_time.tv_sec) * 1000 +
+             (ev.input_event_usec - prev_touch_time.tv_usec) / 1000;
+      prev_touch_time = ev.time;
+
+      if (tapping_slot == slot) {
+        if (diff <= click_interval) {
+          ev.type = EV_KEY;
+          ev.code = BTN_LEFT;
+          ev.value = 1;
+          button_event = 1;
+        } else {
+          tapping_slot = -1;
+        }
+      }
+    } else {
+      if (tapping_slot == -1) {
+        u_int diff;
+
+        diff = (ev.input_event_sec - prev_touch_time.tv_sec) * 1000 +
+               (ev.input_event_usec - prev_touch_time.tv_usec) / 1000;
+
+        if (diff <= click_interval) {
+          struct timeval tv;
+
+          tv = ev.time;
+          ev.time = prev_touch_time;
+          ev.type = EV_KEY;
+          ev.code = BTN_LEFT;
+          ev.value = 1;
+          process_ev_key(ev);
+
+          ev.time = tv;
+          ev.value = 0;
+          button_event = 1;
+          tapping_slot = slot;
+        }
+      } else if (slot == tapping_slot) {
+        tapping_slot = -1;
+        ev.type = EV_KEY;
+        ev.code = BTN_LEFT;
+        ev.value = 0;
+        button_event = 1;
+      }
+    }
+
+    if (!existing_slot) {
+      mttrackingid[slot] = ev.value;
+      abs_x_init[slot] = abs_y_init[slot] = 0;
+    }
+
+    if (button_event) {
+      process_ev_key(ev);
+    }
+  } else
+#endif
+  {
+    int tmp;
+
+#ifdef ABS_MT_TRACKING_ID
+    if (ev.code == (mttrackingid[slot] ? ABS_MT_POSITION_X : ABS_X))
+#else
+    if (ev.code == ABS_X)
+#endif
+    {
+      tmp = ((int)ev.value) * ((int)_display.width) / max_abs_x;
+
+      if (is_touchpanel) {
+        if (!abs_x_init[slot]) {
+          abs_x_init[slot] = 1;
+          _mouse.x = tmp;
+
+          return;
+        } else {
+          ev.type = EV_REL;
+          ev.code = REL_X;
+          ev.value = tmp - _mouse.x;
+        }
+      } else {
+        static int abs_x[FINGER_NUM];
+
+        if (!abs_x_init[slot]) {
+          abs_x_init[slot] = 1;
+          abs_x[slot] = tmp;
+
+          return;
+        } else {
+          ev.type = EV_REL;
+          ev.code = REL_X;
+          ev.value = tmp - abs_x[slot];
+          abs_x[slot] = tmp;
+        }
+      }
+    } else
+#ifdef ABS_MT_TRACKING_ID
+    if (ev.code == (mttrackingid[slot] ? ABS_MT_POSITION_Y : ABS_Y))
+#else
+    if (ev.code == ABS_Y)
+#endif
+    {
+      tmp = ((int)ev.value) * ((int)_display.height) / max_abs_y;
+
+      if (is_touchpanel) {
+        if (!abs_y_init[slot]) {
+          abs_y_init[slot] = 1;
+          _mouse.y = tmp;
+
+          return;
+        } else {
+          ev.type = EV_REL;
+          ev.code = REL_Y;
+          ev.value = tmp - _mouse.y;
+        }
+      } else {
+        static int abs_y[FINGER_NUM];
+
+        if (!abs_y_init[slot]) {
+          abs_y_init[slot] = 1;
+          abs_y[slot] = tmp;
+
+          return;
+        } else {
+          ev.type = EV_REL;
+          ev.code = REL_Y;
+          ev.value = tmp - abs_y[slot];
+          abs_y[slot] = tmp;
+        }
+      }
+    } else {
+      return;
+    }
+
+    process_ev_rel(ev);
+  }
+}
+#endif
+
 static int receive_mouse_event(int fd) {
   struct input_event ev;
 
@@ -858,226 +1312,15 @@ static int receive_mouse_event(int fd) {
   }
 
   while (read(fd, &ev, sizeof(ev)) > 0) {
-    if (ev.type == EV_ABS) {
 #ifdef EVIOCGABS
-      static int max_abs_x;
-      static int max_abs_y;
-      static int abs_x_init;
-      static int abs_y_init;
-      int tmp;
-#ifdef ABS_MT_TRACKING_ID
-      static int mttrackingid;
+    if (ev.type == EV_ABS) {
+      process_ev_abs(fd, ev);
+    } else
 #endif
-
-      if (max_abs_x == 0 /* || max_abs_y == 0 */) {
-        struct input_absinfo info;
-
-        ioctl(fd, EVIOCGABS(ABS_X), &info);
-        max_abs_x = info.maximum;
-
-        ioctl(fd, EVIOCGABS(ABS_Y), &info);
-        max_abs_y = info.maximum;
-      }
-
-#ifdef ABS_MT_TRACKING_ID
-      if (ev.code == ABS_MT_TRACKING_ID) {
-        if (((int)ev.value) != mttrackingid) {
-          mttrackingid = ev.value;
-          abs_x_init = abs_y_init = 0;
-        }
-      } else
-#endif
-      if (ev.code == ABS_PRESSURE) {
-        ev.type = EV_KEY;
-        ev.code = BTN_LEFT;
-        ev.value = 1; /* ButtonPress */
-      } else if (ev.code == ABS_X) {
-        tmp = ((int)ev.value) * ((int)_display.width) / max_abs_x;
-        if (!abs_x_init) {
-          abs_x_init = 1;
-          _mouse.x = tmp;
-          continue;
-        } else {
-          ev.type = EV_REL;
-          ev.code = REL_X;
-          ev.value = tmp - _mouse.x;
-        }
-      } else if (ev.code == ABS_Y) {
-        tmp = ((int)ev.value) * ((int)_display.height) / max_abs_y;
-        if (!abs_y_init) {
-          abs_y_init = 1;
-          _mouse.y = tmp;
-          continue;
-        } else {
-          ev.type = EV_REL;
-          ev.code = REL_Y;
-          ev.value = tmp - _mouse.y;
-        }
-      } else
-#endif
-      {
-        continue;
-      }
-    }
-
     if (ev.type == EV_KEY) {
-      XButtonEvent xev;
-      ui_window_t *win;
-
-      if (ev.code == BTN_LEFT) {
-        xev.button = Button1;
-        _mouse.button_state = Button1Mask;
-      } else if (ev.code == BTN_MIDDLE) {
-        xev.button = Button2;
-        _mouse.button_state = Button2Mask;
-      } else if (ev.code == BTN_RIGHT) {
-        xev.button = Button3;
-        _mouse.button_state = Button3Mask;
-      } else {
-        continue;
-
-        while (1) {
-        button4:
-          xev.button = Button4;
-          _mouse.button_state = Button4Mask;
-          break;
-
-        button5:
-          xev.button = Button5;
-          _mouse.button_state = Button5Mask;
-          break;
-
-        button6:
-          xev.button = Button6;
-          _mouse.button_state = Button6Mask;
-          break;
-
-        button7:
-          xev.button = Button7;
-          _mouse.button_state = Button7Mask;
-          break;
-        }
-
-        ev.value = 1;
-      }
-
-      if (ev.value == 1) {
-        xev.type = ButtonPress;
-      } else if (ev.value == 0) {
-        xev.type = ButtonRelease;
-
-        /* Reset button_state in releasing button. */
-        _mouse.button_state = 0;
-      } else {
-        continue;
-      }
-
-      xev.time = ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
-      if (rotate_display) {
-        if (rotate_display > 0) {
-          xev.x = _mouse.y;
-          xev.y = _display.width - _mouse.x - 1;
-        } else {
-          xev.x = _display.height - _mouse.y - 1;
-          xev.y = _mouse.x;
-        }
-      } else {
-        xev.x = _mouse.x;
-        xev.y = _mouse.y;
-      }
-      xev.state = _display.key_state;
-
-#ifdef __DEBUG
-      bl_debug_printf(BL_DEBUG_TAG "Button is %s x %d y %d btn %d time %d\n",
-                      xev.type == ButtonPress ? "pressed" : "released", xev.x, xev.y, xev.button,
-                      xev.time);
-#endif
-
-      if (!check_virtual_kbd(&xev)) {
-        win = get_window(xev.x, xev.y);
-        xev.x -= win->x;
-        xev.y -= win->y;
-
-        ui_window_receive_event(win, (XEvent*)&xev);
-      }
+      process_ev_key(ev);
     } else if (ev.type == EV_REL) {
-      XMotionEvent xev;
-      ui_window_t *win;
-
-      if (ev.code == REL_X) {
-        restore_hidden_region();
-
-        _mouse.x += (int)ev.value;
-
-        if (_mouse.x < 0) {
-          _mouse.x = 0;
-        } else if (_display.width <= _mouse.x) {
-          _mouse.x = _display.width - 1;
-        }
-      } else if (ev.code == REL_Y) {
-        restore_hidden_region();
-
-        _mouse.y += (int)ev.value;
-
-        if (_mouse.y < 0) {
-          _mouse.y = 0;
-        } else if (_display.height <= _mouse.y) {
-          _mouse.y = _display.height - 1;
-        }
-      } else if (ev.code == REL_WHEEL) {
-        if (ev.value > 0) {
-          /* Up */
-          goto button4;
-        } else if (ev.value < 0) {
-          /* Down */
-          goto button5;
-        }
-      } else if (ev.code == REL_HWHEEL) {
-        if (ev.value < 0) {
-          /* Left */
-          goto button6;
-        } else if (ev.value > 0) {
-          /* Right */
-          goto button7;
-        }
-      } else {
-        continue;
-      }
-
-      update_mouse_cursor_state();
-
-      xev.type = MotionNotify;
-      if (rotate_display) {
-        if (rotate_display > 0) {
-          xev.x = _mouse.y;
-          xev.y = _display.width - _mouse.x - 1;
-        } else {
-          xev.x = _display.height - _mouse.y - 1;
-          xev.y = _mouse.x;
-        }
-      } else {
-        xev.x = _mouse.x;
-        xev.y = _mouse.y;
-      }
-      xev.time = ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
-      xev.state = _mouse.button_state | _display.key_state;
-
-#ifdef __DEBUG
-      bl_debug_printf(BL_DEBUG_TAG " Button is moved %d x %d y %d btn %d time %d\n", xev.type,
-                      xev.x, xev.y, xev.state, xev.time);
-#endif
-
-      win = get_window(xev.x, xev.y);
-      xev.x -= win->x;
-      xev.y -= win->y;
-
-      ui_window_receive_event(win, (XEvent*)&xev);
-
-      save_hidden_region();
-      draw_mouse_cursor();
-#ifdef USE_KMSDRM
-      ui_display_flush();
-#endif
+      process_ev_rel(ev);
     }
   }
 
@@ -1096,7 +1339,7 @@ static int receive_key_event(int fd) {
 
     while (read(fd, &ev, sizeof(ev)) > 0) {
       if (ev.type == EV_KEY && ev.code < 0x100 /* Key event is less than 0x100 */) {
-        bool shift, caps, ctrl, alt, altgr, num;
+        int shift, caps, ctrl, alt, altgr, num;
         struct kbentry ent;
 
         ent.kb_table = 0;
@@ -1168,3 +1411,19 @@ static int receive_key_event(int fd) {
 
   return 1;
 }
+
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+/*
+ * NOTE: Marks a region of the framebuffer as dirty.
+ *       This function is called by the following functions.
+ *
+ *       restore_hidden_region()
+ *       draw_mouse_cursor()
+ *       ui_display_put_image2()
+ *       ui_display_fill_with()
+ *       ui_display_copy_lines2()
+ */
+static void mark_fb_dirty_region(int x, int y, u_int width, u_int height) {
+  merge_fb_rect(&fb_pending_dirty_rect, x, y ,width, height);
+}
+#endif

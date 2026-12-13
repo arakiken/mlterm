@@ -1,3 +1,17 @@
+2026-12-13  Araki Ken <arakiken@user.sf.net>
+
+	* doc/en/README.fb, doc/ja/README.fb: Update.
+
+	* ui_display_linux.c:
+	  - Support tap events on touchpad.
+	  - Add check_touchpanel() which checks whether mouse events are caused
+	    by touch panel.
+
+	* ui.h, ui_display.c, ui_display_linux.c:
+	  Support partial screen refresh (which is enabled if
+	  TRANSFER_ONLY_DIRTY_REGION is defined) in linux/kmsdrm.
+	  (Implement by referring to https://github.com/chu-hai/mlterm/tree/dirty_region_tracking)
+
 2026-12-05  Araki Ken <arakiken@user.sf.net>
 
 	* ef_ucs_property.table: Update to Unicode 18.0.0 (UnicodeData.txt and

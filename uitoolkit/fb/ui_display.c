@@ -649,6 +649,10 @@ static void update_mouse_cursor_state(void) {
   }
 }
 
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+static void mark_fb_dirty_region(int x, int y, u_int width, u_int height);
+#endif
+
 static void restore_hidden_region(void) {
   if (!_mouse.cursor.is_drawn) {
     return;
@@ -683,6 +687,9 @@ static void restore_hidden_region(void) {
         fb += _display.line_length;
       }
     }
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+    mark_fb_dirty_region(_mouse.cursor.x, _mouse.cursor.y, _mouse.cursor.width, _mouse.cursor.height);
+#endif
   } else {
     ui_window_t *win;
     int cursor_x;
@@ -841,6 +848,9 @@ static void draw_mouse_cursor(void) {
   for (y = 0; y < _mouse.cursor.height; y++) {
     draw_mouse_cursor_line(y);
   }
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+  mark_fb_dirty_region(_mouse.cursor.x, _mouse.cursor.y, _mouse.cursor.width, _mouse.cursor.height);
+#endif
 
   _mouse.cursor.is_drawn = 1;
 }
@@ -1906,6 +1916,9 @@ void ui_display_put_image2(int x, int y, u_char *image, size_t size, int need_fb
     put_image_124bpp(x, y, image, size, 1, need_fb_pixel);
   } else if (!rotate_display) {
     memcpy(get_fb(x, y), image, size);
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+    mark_fb_dirty_region(x, y, size / _display.bytes_per_pixel, 1);
+#endif
   } else {
     /* Display is rotated. */
 
@@ -1950,6 +1963,9 @@ void ui_display_put_image2(int x, int y, u_char *image, size_t size, int need_fb
     if (rotate_display < 0) {
       y -= (size - 1);
     }
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+    mark_fb_dirty_region(x, y, 1, size);
+#endif
 
     if (/* MOUSE_IS_INITED && */ _mouse.cursor.is_drawn && _mouse.cursor.x <= x &&
         x < _mouse.cursor.x + _mouse.cursor.width) {
@@ -1969,6 +1985,9 @@ void ui_display_put_image2(int x, int y, u_char *image, size_t size, int need_fb
     if (x <= _mouse.cursor.x + _mouse.cursor.width && _mouse.cursor.x < x + size) {
       _mouse.hidden_region_saved = 0;
       draw_mouse_cursor_line(y - _mouse.cursor.y);
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+      mark_fb_dirty_region(_mouse.cursor.x, y - _mouse.cursor.y, _mouse.cursor.width, 1);
+#endif
     }
   }
 }
@@ -2136,9 +2155,18 @@ void ui_display_fill_with(int x, int y, u_int width, u_int height, u_int8_t pixe
 
       if (rotate_display > 0) {
         fb = get_fb(_disp.height - y - height, x);
-      } else /* if( rotate_display < 0) */
-      {
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+        tmp = x;
+        x = _disp.height - y - height;
+        y = tmp;
+#endif
+      } else /* if( rotate_display < 0) */ {
         fb = get_fb(y, _disp.width - x - width);
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+        tmp = x;
+        x = y;
+        y = _disp.width - tmp - width;
+#endif
       }
 
       tmp = width;
@@ -2155,6 +2183,9 @@ void ui_display_fill_with(int x, int y, u_int width, u_int height, u_int8_t pixe
       memcpy(fb, buf, width);
       fb += _display.line_length;
     }
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+    mark_fb_dirty_region(x, y, width, height);
+#endif
   }
 }
 
@@ -2281,6 +2312,9 @@ void ui_display_copy_lines2(int src_x, int src_y, int dst_x, int dst_y, u_int wi
       }
     }
   }
+#ifdef TRANSFER_ONLY_DIRTY_REGION
+  mark_fb_dirty_region(dst_x, dst_y, width, height);
+#endif
 }
 
 /* XXX for input method window */

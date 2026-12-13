@@ -705,5 +705,8 @@ KeySym XStringToKeysym(const char *str);
 #undef FLICK_SCROLL
 #undef UIWINDOW_SUPPORTS_PREEDITING
 #define SELECTION_STYLE_CHANGEABLE
+#if defined(__linux__) && defined(USE_KMSDRM)
+#define TRANSFER_ONLY_DIRTY_REGION
+#endif
 
 #endif

@@ -48,7 +48,7 @@ Framebuffer support
   (for Linux)
   o If mlterm can't open /dev/input/event<num> of the keyboard, shortcut keys
     are disabled.
-    If the string in /sys/class/input/input<num>/name contains "key",
+    If the string in /sys/class/input/event<num>/device/name contains "key",
     /dev/input/event<num> is regarded as the keyboard.
     You can specify <num> by "KBD_INPUT_NUM" environmental variable.
     ("KBD_INPUT_NUM" accepts multiple <num> separated by comma (<num>,<num>).)
@@ -60,7 +60,7 @@ Framebuffer support
     read it again.
   o If mlterm can't open /dev/input/event<num> of the mouse, mouse operation is
     disabled.
-    If the string in /sys/class/input/input<num>/name contains "mouse",
+    If the string in /sys/class/input/event<num>/device/name contains "mouse",
     /dev/input/event<num> is regarded as the mouse.
     You can specify <num> by "MOUSE_INPUT_NUM" environmental variable.
     ("MOUSE_INPUT_NUM" accepts multiple <num> separated by comma (<num>,<num>).)

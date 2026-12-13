@@ -36,7 +36,11 @@ static ui_color_t black = {TP_COLOR, 0, 0, 0, 0};
 
 /* --- static variables --- */
 
-static int click_interval = 250; /* millisecond, same as xterm. */
+/* ui_display_linux.c refers this. */
+#ifndef __linux__
+static
+#endif
+int click_interval = 250; /* millisecond, same as xterm. */
 
 /* --- static functions --- */
 
