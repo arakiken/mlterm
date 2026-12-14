@@ -39,6 +39,8 @@
 
 #define MAXBUFLEN 1024
 
+/* --- static variables --- */
+
 static char return_text[MAXBUFLEN]; /* Return value from dialog */
 
 static char *default_server;
@@ -49,6 +51,8 @@ static HINSTANCE instance;
 static WNDPROC default_tree_proc;
 static HWND main_window;
 static HTREEITEM drag_src;
+
+static HWND parent_window;
 
 /* --- static functions --- */
 
@@ -777,6 +781,10 @@ static void output_server(HWND tree) {
       fflush(stdout);
 
       save_tree(tree);
+
+      if (parent_window) {
+        SetForegroundWindow(parent_window);
+      }
       DestroyWindow(main_window);
     }
   }
@@ -902,6 +910,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
                      MB_YESNO) == IDYES) {
         save_tree(tree);
         modified = 0;
+      }
+
+      if (parent_window) {
+        SetForegroundWindow(parent_window);
       }
       DestroyWindow(window);
       break;
@@ -1037,6 +1049,10 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
                    "Confirmation", MB_YESNO) == IDYES) {
       save_tree(tree);
     }
+
+    if (parent_window) {
+      SetForegroundWindow(parent_window);
+    }
     DestroyWindow(window);
     break;
 
@@ -1054,6 +1070,15 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev_inst, LPSTR cmdline, int cmd_show) {
   WNDCLASSEX wc;
   MSG msg;
+
+  if (cmdline != NULL) {
+    void *p;
+    if (sscanf(cmdline, "%p", &p) == 1) {
+      parent_window = (HWND)p;
+    }
+  } else {
+    parent_window = (HWND)NULL;
+  }
 
   wc.cbSize = sizeof(WNDCLASSEX);
   wc.style = CS_HREDRAW | CS_VREDRAW;

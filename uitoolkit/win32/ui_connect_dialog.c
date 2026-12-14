@@ -315,6 +315,7 @@ static char *exec_servman(char *server, DWORD server_len) {
   PROCESS_INFORMATION pi;
   STARTUPINFO si;
   DWORD len;
+  char *cmd;
 
   sa.nLength = sizeof(SECURITY_ATTRIBUTES);
   sa.lpSecurityDescriptor = NULL;
@@ -364,7 +365,12 @@ static char *exec_servman(char *server, DWORD server_len) {
   SetEnvironmentVariable("HOMEPATH", getenv("HOMEPATH"));
 #endif
 
-  if (!CreateProcess("servman.exe", "servman.exe", NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+  if ((cmd = alloca(11 + 1 + DIGIT_STR_LEN(void*) + 1)) != NULL) {
+    sprintf(cmd, "servman.exe %p", (void*)GetForegroundWindow());
+  } else {
+    cmd = "servman.exe";
+  }
+  if (!CreateProcess("servman.exe", cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
 #ifdef DEBUG
     bl_warn_printf(BL_DEBUG_TAG " CreateProcess() failed.\n");
 #endif
