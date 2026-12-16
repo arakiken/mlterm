@@ -2953,7 +2953,7 @@ static void key_pressed(ui_window_t *win, XKeyEvent *event) {
     if (screen->mod_meta_mask & event->state) {
       /* XXX Fix to check if kstr is ASCII (mod_meta_mode should work only for ASCII chars) */
       if (screen->mod_meta_mode == MOD_META_OUTPUT_ESC) {
-        if (spkey == -1) {
+        if (spkey == -1 || spkey == SPKEY_BACKSPACE || spkey == SPKEY_ESCAPE) {
           write_to_pty(screen, mod_meta_prefix, strlen(mod_meta_prefix), NULL);
         }
       } else if (screen->mod_meta_mode == MOD_META_SET_MSB) {

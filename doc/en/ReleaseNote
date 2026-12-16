@@ -1,10 +1,14 @@
 * Support DECSET 1020, 1021 and 1023.
+* Support touchpad in linux framebuffer.
 * Add --rzpx / resize_by_pixel option.
   (https://github.com/arakiken/mlterm/issues/178)
 * Disable DECRQCRA by default and add --decrqcra/allow_decrqcra option to enable it.
   (https://github.com/arakiken/mlterm/issues/186)
 * Update unicode property table (generated from UnicodeData.txt and
   EastAsianWidth.txt) to version 18.0.0.
+* Improve the performance of mlterm-fb in linux/KMSDRM environment through
+  partial screen updates.
+  (Inspired by https://github.com/chu-hai/mlterm/tree/dirty_region_tracking)
 * Bug fixes:
   https://github.com/arakiken/mlterm/issues/189
 
