@@ -10,6 +10,7 @@
   partial screen updates.
   (Inspired by https://github.com/chu-hai/mlterm/tree/dirty_region_tracking)
 * Bug fixes:
+  https://github.com/arakiken/mlterm/issues/140
   https://github.com/arakiken/mlterm/issues/189
 
 ver 3.9.6

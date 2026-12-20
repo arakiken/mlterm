@@ -1,3 +1,9 @@
+2026-12-20  Araki Ken <arakiken@user.sf.net>
+
+	* cocoa.m: Fix slow down in MacOS 14 or later.
+	  (https://github.com/arakiken/mlterm/issues/140)
+	  (https://github.com/smatteringtrite/mlterm/commit/526357057d7391292f52cf5c062d81f4ca0a8da6)
+
 2026-12-16  Araki Ken <arakiken@user.sf.net>
 
 	* ui_screen.c: Revive "mod_meta_mode = esc" for Escape and
