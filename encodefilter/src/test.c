@@ -437,4 +437,9 @@ void TEST_encodefilter(void) {
   TEST_iso2022_parser();
 }
 
+#else /* BL_DEBUG */
+
+/* dexport.map exports this symbol, so it must exist in non-debug builds too. */
+void TEST_encodefilter(void) {}
+
 #endif /* BL_DEBUG */
